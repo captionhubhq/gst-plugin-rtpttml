@@ -32,7 +32,7 @@ use gst::{glib, subclass::prelude::*};
 use gst_rtp::{prelude::*, subclass::prelude::*};
 
 /// Reserved (16 bits) and Length (16 bits), RFC 8759 section 4.
-const PAYLOAD_HEADER_LEN: usize = 4;
+const PAYLOAD_HEADER_BYTES: usize = 4;
 
 /// SMPTE ST 2110-43 section 4.2: "The RTP Clock used to generate the RTP
 /// timestamp shall have a frequency of 90 kHz."
@@ -244,7 +244,7 @@ impl RTPBasePayloadImpl for RtpTtmlPay {
         }
 
         let max_user_data_len = gst_rtp::calc_payload_len(self.obj().mtu(), 0, 0) as usize;
-        let max_user_data_len = max_user_data_len.saturating_sub(PAYLOAD_HEADER_LEN);
+        let max_user_data_len = max_user_data_len.saturating_sub(PAYLOAD_HEADER_BYTES);
         let fragments = fragments(document, max_user_data_len).ok_or_else(|| {
             gst::element_imp_error!(
                 self,
@@ -306,7 +306,7 @@ fn packet(
     marker: bool,
     pts: Option<gst::ClockTime>,
 ) -> Result<gst::Buffer, glib::BoolError> {
-    let payload_len = PAYLOAD_HEADER_LEN + user_data.len();
+    let payload_len = PAYLOAD_HEADER_BYTES + user_data.len();
     let mut buffer = gst::Buffer::new_rtp_with_sizes(payload_len as u32, 0, 0)?;
     {
         let buffer = buffer.get_mut().unwrap();

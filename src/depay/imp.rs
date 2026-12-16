@@ -28,13 +28,13 @@ use gst::{glib, subclass::prelude::*};
 use gst_rtp::{prelude::*, subclass::prelude::*};
 
 /// Reserved (16 bits) and Length (16 bits), RFC 8759 section 4.
-const PAYLOAD_HEADER_LEN: usize = 4;
+const PAYLOAD_HEADER_BYTES: usize = 4;
 
 /// The longest document the depayloader reassembles. Without a limit, a
 /// sender that never sets the marker bit would grow it without bound. Text
 /// documents are a few kilobytes, but IMSC's image profile can embed
 /// pictures, so the limit is generous.
-const MAX_DOCUMENT_LEN: usize = 8 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 
 static CAT: LazyLock<gst::DebugCategory> = LazyLock::new(|| {
     gst::DebugCategory::new(
@@ -219,12 +219,12 @@ impl RTPBaseDepayloadImpl for RtpTtmlDepay {
         match &mut state.pending {
             Some(pending)
                 if pending.timestamp == timestamp
-                    && pending.data.len() + user_data.len() > MAX_DOCUMENT_LEN =>
+                    && pending.data.len() + user_data.len() > MAX_DOCUMENT_BYTES =>
             {
                 gst::warning!(
                     CAT,
                     imp = self,
-                    "Dropping document with timestamp {timestamp}: longer than {MAX_DOCUMENT_LEN} bytes"
+                    "Dropping document with timestamp {timestamp}: longer than {MAX_DOCUMENT_BYTES} bytes"
                 );
                 state.pending = None;
                 state.resyncing = !rtp.is_marker();
@@ -324,7 +324,7 @@ impl RtpTtmlDepay {
 /// as a Length made of the document's first two bytes.
 fn user_data_words(payload: &[u8]) -> Result<&[u8], String> {
     let (header, user_data) = payload
-        .split_at_checked(PAYLOAD_HEADER_LEN)
+        .split_at_checked(PAYLOAD_HEADER_BYTES)
         .ok_or_else(|| format!("{} bytes, shorter than the 4-byte header", payload.len()))?;
     let length = usize::from(u16::from_be_bytes([header[2], header[3]]));
 
