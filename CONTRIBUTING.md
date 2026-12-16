@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. This crate is maintained by CaptionHub and is not
+Thank you for helping. This plugin is maintained by CaptionHub and is not
 part of the GStreamer project.
 
 ## Reporting a problem

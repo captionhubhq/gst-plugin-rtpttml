@@ -5,7 +5,7 @@ on:
 
 jobs:
   test:
-    # Ubuntu 24.04 ships GStreamer 1.24, so this checks the crate against a
+    # Ubuntu 24.04 ships GStreamer 1.24, so this checks the plugin against a
     # distribution's GStreamer rather than a fresh build.
     runs-on: ubuntu-24.04
     steps:
