@@ -1,0 +1,27 @@
+[package]
+name = "gst-plugin-rtpttml"
+version = "0.1.0"
+authors = ["CaptionHub Ltd"]
+license = "MIT"
+edition = "2024"
+rust-version = "1.92"
+description = "SMPTE ST 2110-43 captions in GStreamer: an RTP payloader and depayloader for TTML (RFC 8759)"
+repository = "https://github.com/captionhubhq/gst-plugin-rtpttml"
+publish = false
+
+[dependencies]
+gst = { package = "gstreamer", version = "0.25", features = ["v1_20"] }
+gst-rtp = { package = "gstreamer-rtp", version = "0.25", features = ["v1_20"] }
+
+[dev-dependencies]
+gst-app = { package = "gstreamer-app", version = "0.25" }
+gst-check = { package = "gstreamer-check", version = "0.25" }
+gst-sdp = { package = "gstreamer-sdp", version = "0.25" }
+
+[build-dependencies]
+gst-plugin-version-helper = "0.8"
+
+[lib]
+name = "gstrtpttml"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
