@@ -101,8 +101,11 @@ fn seconds(s: u64) -> gst::ClockTime {
     gst::ClockTime::from_seconds(s)
 }
 
-fn depay_harness() -> Harness {
+fn depay_harness(ttmlparse_compatible: bool) -> Harness {
     let mut h = Harness::new("rtpttmldepay");
+    h.element()
+        .unwrap()
+        .set_property("ttmlparse-compatible", ttmlparse_compatible);
     h.set_src_caps(rtp_caps());
     h.play();
     h
@@ -111,7 +114,7 @@ fn depay_harness() -> Harness {
 #[test]
 fn pay_and_depay_round_trip() {
     init();
-    let mut h = Harness::new_parse("rtpttmlpay ! rtpttmldepay");
+    let mut h = Harness::new_parse("rtpttmlpay ! rtpttmldepay ttmlparse-compatible=false");
     h.set_src_caps(ttml_caps());
     h.play();
 
@@ -196,7 +199,7 @@ fn pay_fragments_a_document_at_the_mtu() {
 #[test]
 fn depay_reassembles_fragments() {
     init();
-    let mut h = depay_harness();
+    let mut h = depay_harness(false);
 
     for packet in packets_of_one(DOCUMENT, seconds(2), 100) {
         h.push(packet).unwrap();
@@ -213,7 +216,7 @@ fn depay_reassembles_fragments() {
 #[test]
 fn depay_reassembles_documents_whose_packets_change_ssrc() {
     init();
-    let mut h = depay_harness();
+    let mut h = depay_harness(false);
     let second = DOCUMENT.replace("caption 1", "caption 2");
     let documents = packets(&[(DOCUMENT, seconds(1)), (&second, seconds(2))], 100);
 
@@ -229,7 +232,7 @@ fn depay_reassembles_documents_whose_packets_change_ssrc() {
 #[test]
 fn depay_drops_a_document_with_a_lost_middle_packet() {
     init();
-    let mut h = depay_harness();
+    let mut h = depay_harness(false);
     let second = DOCUMENT.replace("caption 1", "caption 2");
     let [first_packets, second_packets] =
         packets(&[(DOCUMENT, seconds(1)), (&second, seconds(2))], 100)
@@ -254,7 +257,7 @@ fn depay_drops_a_document_with_a_lost_middle_packet() {
 #[test]
 fn depay_skips_to_the_next_marker_after_a_lost_last_packet() {
     init();
-    let mut h = depay_harness();
+    let mut h = depay_harness(false);
     let second = DOCUMENT.replace("caption 1", "caption 2");
     let third = DOCUMENT.replace("caption 1", "caption 3");
     let [mut first_packets, second_packets, third_packets] = packets(
@@ -281,7 +284,7 @@ fn depay_skips_to_the_next_marker_after_a_lost_last_packet() {
 #[test]
 fn depay_drops_a_document_after_a_packet_lost_event() {
     init();
-    let mut h = depay_harness();
+    let mut h = depay_harness(false);
     let second = DOCUMENT.replace("caption 1", "caption 2");
     let [first_packets, second_packets] =
         packets(&[(DOCUMENT, seconds(1)), (&second, seconds(2))], 100)
@@ -313,7 +316,7 @@ fn depay_drops_a_document_after_a_packet_lost_event() {
 #[test]
 fn depay_drops_a_packet_with_a_bad_length() {
     init();
-    let mut h = depay_harness();
+    let mut h = depay_harness(false);
     let mut packet = packets_of_one(DOCUMENT, seconds(1), 1400).remove(0);
     {
         let mut rtp = gst_rtp::RTPBuffer::from_buffer_writable(packet.get_mut().unwrap()).unwrap();
@@ -326,11 +329,34 @@ fn depay_drops_a_packet_with_a_bad_length() {
     assert_eq!(h.buffers_received(), 0);
 }
 
+#[test]
+fn depay_makes_times_absolute() {
+    init();
+    let mut h = depay_harness(true);
+
+    for packet in packets_of_one(DOCUMENT, seconds(10), 1400) {
+        h.push(packet).unwrap();
+    }
+
+    let out = h.pull().unwrap();
+    let text = text_of(&out);
+    assert!(
+        text.contains(r#"begin="00:00:10.000" end="00:00:11.500""#),
+        "{text}"
+    );
+    assert!(
+        text.contains("EN-GB caption 1 &amp; &lt;ünïcode&gt;<br/>second line"),
+        "{text}"
+    );
+    assert_eq!(out.pts(), Some(gst::ClockTime::from_seconds(10)));
+    assert_eq!(out.duration(), Some(gst::ClockTime::from_mseconds(1500)));
+}
+
 /// The documents `rtpttmldepay` reassembles from a capture.
 fn documents_in_capture(capture: Vec<u8>, clock_rate: u32) -> Vec<String> {
     let mut h = Harness::new_parse(&format!(
         "pcapparse ts-offset=0 caps=\"application/x-rtp,media=application,clock-rate={clock_rate},encoding-name=TTML+XML\" \
-         ! rtpttmldepay"
+         ! rtpttmldepay ttmlparse-compatible=false"
     ));
     h.set_src_caps_str("raw/x-pcap");
     h.play();
@@ -403,7 +429,7 @@ fn depay_handles_the_ebu_list_captures() {
 #[test]
 fn depay_ignores_keep_alive_packets() {
     init();
-    let mut h = depay_harness();
+    let mut h = depay_harness(false);
     let second = DOCUMENT.replace("caption 1", "caption 2");
     let [first_packets, second_packets] =
         packets(&[(DOCUMENT, seconds(1)), (&second, seconds(3))], 100)
@@ -429,6 +455,53 @@ fn depay_ignores_keep_alive_packets() {
     assert_eq!(h.buffers_received(), 2);
     assert_eq!(text_of(&h.pull().unwrap()), DOCUMENT);
     assert_eq!(text_of(&h.pull().unwrap()), second);
+}
+
+/// EBU LIST's documents are timed by a dur on their body alone, which
+/// ttmlparse ignores. With ttmlparse-compatible, each one shows for its 10 s from
+/// its own arrival, a second apart.
+#[test]
+#[ignore = "needs scripts/fetch-ebu-captures.sh"]
+fn ttmlparse_shows_each_ebu_list_document_for_its_duration() {
+    init();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/ebu/ttmlRTP_singlePacketDocs.pcap"
+    );
+    let capture = std::fs::read(path).unwrap();
+    let mut h = Harness::new_parse(
+        "pcapparse ts-offset=0 caps=\"application/x-rtp,media=application,clock-rate=1000,encoding-name=TTML+XML\" \
+         ! rtpttmldepay ! ttmlparse",
+    );
+    h.set_src_caps_str("raw/x-pcap");
+    h.play();
+
+    h.push(gst::Buffer::from_slice(capture)).unwrap();
+    h.push_event(gst::event::Eos::new());
+
+    let shown: Vec<_> = (0..h.buffers_in_queue())
+        .map(|_| {
+            let out = h.pull().unwrap();
+            (out.pts().unwrap(), out.duration().unwrap())
+        })
+        .collect();
+    assert_eq!(shown.len(), 4, "{shown:?}");
+    for (index, (start, duration)) in shown.iter().enumerate() {
+        // The rewritten times are in whole milliseconds.
+        let ten_seconds = gst::ClockTime::from_seconds(10);
+        assert!(
+            duration.nseconds().abs_diff(ten_seconds.nseconds()) <= 1_000_000,
+            "{shown:?}"
+        );
+        if index > 0 {
+            let gap = *start - shown[index - 1].0;
+            assert!(
+                (gst::ClockTime::from_mseconds(990)..gst::ClockTime::from_mseconds(1010))
+                    .contains(&gap),
+                "{shown:?}"
+            );
+        }
+    }
 }
 
 /// A small deterministic random number generator (xorshift64), so the
@@ -463,45 +536,48 @@ fn rtp_packet(payload: &[u8], seq: u16, timestamp: u32, marker: bool) -> gst::Bu
 }
 
 /// Random payloads, and valid payload headers around documents that are
-/// truncated or have bytes changed. The depayloader may drop them, but must never panic or stop the stream.
+/// truncated or have bytes changed, with and without the ttmlparse rewrite.
+/// The depayloader may drop them, but must never panic or stop the stream.
 #[test]
 fn depay_survives_garbage() {
     init();
     let mut random = Xorshift(0x2110_0043);
 
-    let mut h = depay_harness();
-    let mut seq: u16 = 0;
-    for round in 0..4000u32 {
-        let payload = if round % 2 == 0 {
-            let len = random.below(1500) as usize;
-            (0..len).map(|_| random.next() as u8).collect::<Vec<u8>>()
-        } else {
-            let mut document = DOCUMENT.as_bytes().to_vec();
-            if random.below(2) == 0 {
-                document.truncate(random.below(document.len() as u64) as usize);
+    for ttmlparse_compatible in [true, false] {
+        let mut h = depay_harness(ttmlparse_compatible);
+        let mut seq: u16 = 0;
+        for round in 0..4000u32 {
+            let payload = if round % 2 == 0 {
+                let len = random.below(1500) as usize;
+                (0..len).map(|_| random.next() as u8).collect::<Vec<u8>>()
             } else {
-                for _ in 0..1 + random.below(8) {
-                    let at = random.below(document.len() as u64) as usize;
-                    document[at] = random.next() as u8;
+                let mut document = DOCUMENT.as_bytes().to_vec();
+                if random.below(2) == 0 {
+                    document.truncate(random.below(document.len() as u64) as usize);
+                } else {
+                    for _ in 0..1 + random.below(8) {
+                        let at = random.below(document.len() as u64) as usize;
+                        document[at] = random.next() as u8;
+                    }
                 }
-            }
-            let mut payload = vec![0, 0];
-            payload.extend_from_slice(&(document.len() as u16).to_be_bytes());
-            payload.extend_from_slice(&document);
-            payload
-        };
-        seq = if random.below(20) == 0 {
-            seq.wrapping_add(random.below(100) as u16)
-        } else {
-            seq.wrapping_add(1)
-        };
-        let timestamp = random.next() as u32;
-        let marker = random.below(3) != 0;
+                let mut payload = vec![0, 0];
+                payload.extend_from_slice(&(document.len() as u16).to_be_bytes());
+                payload.extend_from_slice(&document);
+                payload
+            };
+            seq = if random.below(20) == 0 {
+                seq.wrapping_add(random.below(100) as u16)
+            } else {
+                seq.wrapping_add(1)
+            };
+            let timestamp = random.next() as u32;
+            let marker = random.below(3) != 0;
 
-        let result = h.push(rtp_packet(&payload, seq, timestamp, marker));
+            let result = h.push(rtp_packet(&payload, seq, timestamp, marker));
 
-        assert!(result.is_ok(), "round {round}: {result:?}");
-        while h.try_pull().is_some() {}
+            assert!(result.is_ok(), "round {round}: {result:?}");
+            while h.try_pull().is_some() {}
+        }
     }
 }
 
@@ -528,7 +604,9 @@ fn random_documents_survive_a_round_trip_at_any_mtu() {
 
     for round in 0..200u64 {
         let mtu = 60 + random.below(1440);
-        let mut h = Harness::new_parse(&format!("rtpttmlpay mtu={mtu} ! rtpttmldepay"));
+        let mut h = Harness::new_parse(&format!(
+            "rtpttmlpay mtu={mtu} ! rtpttmldepay ttmlparse-compatible=false"
+        ));
         h.set_src_caps(ttml_caps());
         h.play();
         let len = 1 + random.below(5000) as usize;
@@ -553,7 +631,7 @@ fn random_documents_survive_a_round_trip_at_any_mtu() {
 #[test]
 fn depay_drops_a_document_that_grows_past_its_limit() {
     init();
-    let mut h = depay_harness();
+    let mut h = depay_harness(false);
     let chunk = vec![b'x'; 1400];
     let mut payload = vec![0, 0];
     payload.extend_from_slice(&(chunk.len() as u16).to_be_bytes());

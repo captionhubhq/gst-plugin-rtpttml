@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 gst = { package = "gstreamer", version = "0.25", features = ["v1_20"] }
 gst-rtp = { package = "gstreamer-rtp", version = "0.25", features = ["v1_20"] }
+quick-xml = "0.38"
 
 [dev-dependencies]
 gst-app = { package = "gstreamer-app", version = "0.25" }
@@ -20,6 +21,11 @@ gst-sdp = { package = "gstreamer-sdp", version = "0.25" }
 
 [build-dependencies]
 gst-plugin-version-helper = "0.8"
+
+# Runs the unit tests in the receiver with `cargo test`.
+[[example]]
+name = "rtpttml-recv"
+test = true
 
 [lib]
 name = "gstrtpttml"
