@@ -325,7 +325,64 @@ fn packet(
 
 #[cfg(test)]
 mod tests {
+    use gst_check::Harness;
+
     use super::*;
+    use crate::tests::{init, ttml_caps};
+
+    fn pay_harness() -> Harness {
+        let mut h = Harness::new("rtpttmlpay");
+        h.set_src_caps(ttml_caps());
+        h.play();
+        h
+    }
+
+    fn buffer_at(data: &[u8], pts: Option<gst::ClockTime>) -> gst::Buffer {
+        let mut buffer = gst::Buffer::from_slice(data.to_vec());
+        buffer.get_mut().unwrap().set_pts(pts);
+        buffer
+    }
+
+    #[test]
+    fn drops_an_empty_buffer() {
+        init();
+        let mut h = pay_harness();
+
+        h.push(buffer_at(b"", Some(gst::ClockTime::from_seconds(1))))
+            .unwrap();
+
+        assert_eq!(h.buffers_in_queue(), 0);
+    }
+
+    #[test]
+    fn drops_a_buffer_that_is_not_utf8() {
+        init();
+        let mut h = pay_harness();
+
+        h.push(buffer_at(
+            &[0x3c, 0xff, 0xfe, 0x3e],
+            Some(gst::ClockTime::from_seconds(1)),
+        ))
+        .unwrap();
+
+        assert_eq!(h.buffers_in_queue(), 0);
+    }
+
+    #[test]
+    fn warns_once_about_documents_without_a_timestamp() {
+        init();
+        let mut h = pay_harness();
+        let bus = gst::Bus::new();
+        h.element().unwrap().set_bus(Some(&bus));
+
+        for _ in 0..3 {
+            h.push(buffer_at(b"<tt/>", None)).unwrap();
+        }
+
+        let warnings = bus.iter_filtered(&[gst::MessageType::Warning]).count();
+        assert_eq!(warnings, 1);
+        assert_eq!(h.buffers_in_queue(), 3);
+    }
 
     #[test]
     fn splits_at_character_boundaries() {

@@ -27,7 +27,7 @@ const DOCUMENT: &str = concat!(
 
 const CLOCK_RATE: u32 = 90_000;
 
-fn init() {
+pub(crate) fn init() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         gst::init().unwrap();
@@ -35,7 +35,7 @@ fn init() {
     });
 }
 
-fn ttml_caps() -> gst::Caps {
+pub(crate) fn ttml_caps() -> gst::Caps {
     gst::Caps::builder("application/ttml+xml").build()
 }
 
