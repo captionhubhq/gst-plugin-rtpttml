@@ -13,6 +13,9 @@ use gst::glib;
 mod depay;
 mod pay;
 
+#[cfg(test)]
+mod tests;
+
 fn plugin_init(plugin: &gst::Plugin) -> Result<(), glib::BoolError> {
     depay::register(plugin)?;
     pay::register(plugin)?;
