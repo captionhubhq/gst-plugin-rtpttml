@@ -14,3 +14,5 @@
   It adds the PTS to `begin` and `end`, turns a `dur` into an `end`
   and adds an XML declaration and an unprefixed root where missing, as
   `ttmlparse` needs.
+- `rtpttml-send` and `rtpttml-recv` examples: a test sender with its SDP, and a
+  receiver that prints each document, to test the other side of a flow.
