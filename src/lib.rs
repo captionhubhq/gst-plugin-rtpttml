@@ -10,9 +10,11 @@
  */
 use gst::glib;
 
+mod depay;
 mod pay;
 
 fn plugin_init(plugin: &gst::Plugin) -> Result<(), glib::BoolError> {
+    depay::register(plugin)?;
     pay::register(plugin)?;
 
     Ok(())
