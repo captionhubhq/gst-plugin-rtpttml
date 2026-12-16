@@ -8,9 +8,10 @@
 //   cargo run --example rtpttml-recv -- <group-or-address> <port> [clock-rate]
 //
 // Each line gives the document's time on this machine's clock, its size,
-// its language and its text. rtpttmldepay's warnings stay on, so a packet
-// that breaks RFC 8759, such as one without the Reserved field before the
-// Length, shows as "Dropping packet ... with a bad payload header".
+// its language and its text. Text that an element inside the document
+// marks as another language starts with that language in brackets.
+// rtpttmldepay's warnings stay on, so a packet that breaks RFC 8759, such
+// as one without the Reserved field before the Length, shows as "Dropping packet ... with a bad payload header".
 //
 // Environment:
 //   INTERFACE  the network interface to join the multicast group on
@@ -65,24 +66,35 @@ fn flow_from_sdp(path: &str) -> Result<Flow, String> {
     })
 }
 
-/// The document's language and its text, with line breaks as " / ".
+/// The document's language and its text, with line breaks as " / ". Text
+/// in another language, marked with `xml:lang` on an element inside the
+/// document, starts with its language in brackets: "Hello [fr] Bonjour".
 fn language_and_text(document: &[u8]) -> (String, String) {
     let mut reader = Reader::from_reader(document);
-    let mut language = String::from("?");
+    // The language of each open element. An element without `xml:lang`
+    // inherits its parent's, as TTML specifies.
+    let mut languages: Vec<String> = Vec::new();
+    let mut document_language = String::from("?");
     let mut text = String::new();
+    // The language of the text written so far, so a prefix goes in only
+    // where the language changes.
+    let mut text_language = String::from("?");
     let mut in_paragraph = 0usize;
     loop {
         match reader.read_event() {
             Ok(Event::Start(element)) => {
-                if language == "?"
-                    && let Some(Ok(lang)) = element
-                        .attributes()
-                        .flatten()
-                        .find(|attr| attr.key.as_ref() == b"xml:lang")
-                        .map(|attr| String::from_utf8(attr.value.into_owned()))
-                {
-                    language = lang;
+                let language = element
+                    .attributes()
+                    .flatten()
+                    .find(|attr| attr.key.as_ref() == b"xml:lang")
+                    .and_then(|attr| String::from_utf8(attr.value.into_owned()).ok())
+                    .or_else(|| languages.last().cloned())
+                    .unwrap_or_else(|| String::from("?"));
+                if languages.is_empty() {
+                    document_language = language.clone();
+                    text_language = language.clone();
                 }
+                languages.push(language);
                 if element.local_name().as_ref() == b"p" {
                     if !text.is_empty() {
                         text.push_str(" | ");
@@ -90,17 +102,20 @@ fn language_and_text(document: &[u8]) -> (String, String) {
                     in_paragraph += 1;
                 }
             }
+            Ok(Event::End(element)) => {
+                languages.pop();
+                if element.local_name().as_ref() == b"p" {
+                    in_paragraph = in_paragraph.saturating_sub(1);
+                }
+            }
             Ok(Event::Empty(element)) if in_paragraph > 0 => {
                 if element.local_name().as_ref() == b"br" {
                     text.push_str(" / ");
                 }
             }
-            Ok(Event::End(element)) if element.local_name().as_ref() == b"p" => {
-                in_paragraph = in_paragraph.saturating_sub(1);
-            }
             Ok(Event::Text(content)) if in_paragraph > 0 => {
                 if let Ok(content) = content.decode() {
-                    text.push_str(&content);
+                    push_text(&mut text, &mut text_language, languages.last(), &content);
                 }
             }
             Ok(Event::GeneralRef(reference)) if in_paragraph > 0 => {
@@ -112,13 +127,35 @@ fn language_and_text(document: &[u8]) -> (String, String) {
                     b"apos" => "'",
                     _ => "?",
                 };
-                text.push_str(entity);
+                push_text(&mut text, &mut text_language, languages.last(), entity);
             }
             Ok(Event::Eof) | Err(_) => break,
             _ => (),
         }
     }
-    (language, text)
+    (document_language, text)
+}
+
+/// Adds `content` to `text`, after "[language] " when its language differs
+/// from the text before it.
+fn push_text(
+    text: &mut String,
+    text_language: &mut String,
+    language: Option<&String>,
+    content: &str,
+) {
+    if let Some(language) = language
+        && language != text_language
+    {
+        if !text.is_empty() && !text.ends_with(' ') {
+            text.push(' ');
+        }
+        text.push_str(&format!("[{language}] "));
+        text_language.clone_from(language);
+        text.push_str(content.trim_start());
+    } else {
+        text.push_str(content);
+    }
 }
 
 fn main() -> ExitCode {
@@ -230,4 +267,29 @@ fn main() -> ExitCode {
 
     pipeline.set_state(gst::State::Null).unwrap();
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gives_the_document_language_and_its_text() {
+        let document = br#"<tt xml:lang="en-GB"><body><div><p>Hello<br/>there</p><p>Bye &amp; thanks</p></div></body></tt>"#;
+
+        let (language, text) = language_and_text(document);
+
+        assert_eq!(language, "en-GB");
+        assert_eq!(text, "Hello / there | Bye & thanks");
+    }
+
+    #[test]
+    fn marks_text_in_another_language() {
+        let document = br#"<tt xml:lang="en-GB"><body><div><p>She said <span xml:lang="fr">bonjour</span> to me</p><p xml:lang="cy">Diolch</p></div></body></tt>"#;
+
+        let (language, text) = language_and_text(document);
+
+        assert_eq!(language, "en-GB");
+        assert_eq!(text, "She said [fr] bonjour [en-GB] to me | [cy] Diolch");
+    }
 }
