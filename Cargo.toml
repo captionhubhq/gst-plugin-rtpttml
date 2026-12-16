@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 gst = { package = "gstreamer", version = "0.25", features = ["v1_20"] }
 gst-rtp = { package = "gstreamer-rtp", version = "0.25", features = ["v1_20"] }
+quick-xml = "0.38"
 
 [dev-dependencies]
 gst-app = { package = "gstreamer-app", version = "0.25" }

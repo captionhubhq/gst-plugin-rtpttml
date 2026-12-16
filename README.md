@@ -23,3 +23,26 @@ and `multifilesrc` set no timestamps).
 
 RTP packets in. One `application/ttml+xml` buffer per document out, with
 the packets' RTP timestamp as PTS.
+
+The **`ttmlparse-compatible`** option (default on) rewrites each document so
+that `ttmlparse` shows it when the sender meant it to. `ttmlparse` takes the
+times as absolute, ignores `dur`, and outputs nothing for a document without an
+XML declaration or with a prefixed root element, such as EBU-TT's `<tt:tt>`
+(GStreamer 1.24).
+
+The rewrite adds the PTS to every `begin` and `end`, turns a `dur` without an
+`end` into an `end`, adds the declaration and unprefixes the root. It also sets
+the buffer duration to the latest `end`. Turn it off to get each document
+exactly as sent, with its times relative to the PTS as in RFC 8759.
+
+### Pipelines
+
+Show one language of a 2110-43 flow over a test picture:
+
+```
+udpsrc address=239.10.0.1 port=5004
+    caps="application/x-rtp,media=application,clock-rate=90000,encoding-name=TTML+XML"
+  ! rtpjitterbuffer ! rtpttmldepay ! ttmlparse ! render.text_sink
+videotestsrc ! render.video_sink
+ttmlrender name=render ! videoconvert ! autovideosink
+```

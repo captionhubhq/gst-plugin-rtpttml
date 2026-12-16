@@ -3,7 +3,7 @@
 
 /**
  * SECTION:element-rtpttmldepay
- * @see_also: rtpttmlpay
+ * @see_also: rtpttmlpay, ttmlparse
  *
  * Reassembles TTML documents from RTP packets as defined in RFC 8759, the
  * payload format SMPTE ST 2110-43 uses for captions.
@@ -12,12 +12,18 @@
  * RTP timestamp of its packets as PTS. A document whose packets were lost
  * is dropped.
  *
- * RFC 8759 makes the document's media times relative to that timestamp,
- * and the depayloader leaves them so.
+ * RFC 8759 makes the document's media times relative to that timestamp.
+ * With #rtpttmldepay:ttmlparse-compatible (the default) the depayloader rewrites
+ * each document so that #ttmlparse shows it when the sender meant it to.
+ * ttmlparse takes the times as absolute and ignores `dur`, so the depayloader
+ * adds the PTS to every `begin` and `end`, and turns a `dur` without an `end`
+ * into an `end`. ttmlparse also skips a document without an XML declaration
+ * or with a prefixed root element, as in EBU-TT, so it adds the declaration
+ * and unprefixes the root.
  *
  * ## Example pipeline
  * |[
- * gst-launch-1.0 udpsrc address=239.10.0.1 port=5004 caps="application/x-rtp,media=application,clock-rate=90000,encoding-name=TTML+XML" ! rtpjitterbuffer ! rtpttmldepay ! fakesink dump=true
+ * gst-launch-1.0 udpsrc address=239.10.0.1 port=5004 caps="application/x-rtp,media=application,clock-rate=90000,encoding-name=TTML+XML" ! rtpjitterbuffer ! rtpttmldepay ! ttmlparse ! ttmlrender name=render ! videoconvert ! autovideosink videotestsrc ! render.
  * ]|
  *
  * Since: 0.1.0
@@ -26,6 +32,8 @@ use std::sync::{LazyLock, Mutex};
 
 use gst::{glib, subclass::prelude::*};
 use gst_rtp::{prelude::*, subclass::prelude::*};
+
+use crate::{framing, timing};
 
 /// Reserved (16 bits) and Length (16 bits), RFC 8759 section 4.
 const PAYLOAD_HEADER_LEN: usize = 4;
@@ -43,6 +51,19 @@ static CAT: LazyLock<gst::DebugCategory> = LazyLock::new(|| {
         Some("RTP TTML Depayloader"),
     )
 });
+
+#[derive(Clone, Copy)]
+struct Settings {
+    ttmlparse_compatible: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            ttmlparse_compatible: true,
+        }
+    }
+}
 
 /// A document whose last packet has not arrived yet.
 struct Pending {
@@ -63,6 +84,7 @@ struct State {
 
 #[derive(Default)]
 pub struct RtpTtmlDepay {
+    settings: Mutex<Settings>,
     state: Mutex<State>,
 }
 
@@ -73,7 +95,49 @@ impl ObjectSubclass for RtpTtmlDepay {
     type ParentType = gst_rtp::RTPBaseDepayload;
 }
 
-impl ObjectImpl for RtpTtmlDepay {}
+impl ObjectImpl for RtpTtmlDepay {
+    fn properties() -> &'static [glib::ParamSpec] {
+        static PROPERTIES: LazyLock<Vec<glib::ParamSpec>> = LazyLock::new(|| {
+            vec![
+                glib::ParamSpecBoolean::builder("ttmlparse-compatible")
+                    .nick("ttmlparse compatible")
+                    .blurb(
+                        "Rewrite each document for ttmlparse: add the buffer PTS to its begin \
+                         and end times, turn a dur into an end, and add an XML declaration \
+                         and an unprefixed root element where they are missing. Off, the \
+                         document goes out as sent, with its times relative to the PTS as \
+                         in RFC 8759",
+                    )
+                    .default_value(Settings::default().ttmlparse_compatible)
+                    .mutable_ready()
+                    .build(),
+            ]
+        });
+
+        PROPERTIES.as_ref()
+    }
+
+    fn set_property(&self, _id: usize, value: &glib::Value, pspec: &glib::ParamSpec) {
+        match pspec.name() {
+            "ttmlparse-compatible" => {
+                self.settings.lock().unwrap().ttmlparse_compatible = value.get().unwrap();
+            }
+            _ => unimplemented!(),
+        }
+    }
+
+    fn property(&self, _id: usize, pspec: &glib::ParamSpec) -> glib::Value {
+        match pspec.name() {
+            "ttmlparse-compatible" => self
+                .settings
+                .lock()
+                .unwrap()
+                .ttmlparse_compatible
+                .to_value(),
+            _ => unimplemented!(),
+        }
+    }
+}
 
 impl GstObjectImpl for RtpTtmlDepay {}
 
@@ -298,7 +362,33 @@ impl RtpTtmlDepay {
             return None;
         }
 
-        let data = document.data;
+        let ttmlparse_compatible = self.settings.lock().unwrap().ttmlparse_compatible;
+        let (data, duration) = if ttmlparse_compatible {
+            let offset = document.pts.unwrap_or(gst::ClockTime::ZERO);
+            let readable = timing::shift_times(&document.data, offset).and_then(|shifted| {
+                Ok((
+                    framing::frame_for_ttmlparse(&shifted.document)?,
+                    shifted.end,
+                ))
+            });
+            match readable {
+                Ok((data, end)) => {
+                    let duration = end.and_then(|end| end.checked_sub(offset));
+                    (data, duration)
+                }
+                Err(err) => {
+                    gst::warning!(
+                        CAT,
+                        imp = self,
+                        "Dropping document with timestamp {}: {err}",
+                        document.timestamp
+                    );
+                    return None;
+                }
+            }
+        } else {
+            (document.data, None)
+        };
 
         gst::log!(
             CAT,
@@ -313,6 +403,7 @@ impl RtpTtmlDepay {
         {
             let buffer = buffer.get_mut().unwrap();
             buffer.set_pts(document.pts);
+            buffer.set_duration(duration);
         }
 
         Some(buffer)

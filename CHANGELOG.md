@@ -9,3 +9,8 @@
 - `rtpttmlpay` puts a `codecs` field in its caps (default `im3t`), so an SDP
   written from them has the `a=fmtp` line RFC 8759 requires, and warns once
   about input without timestamps.
+- `rtpttmldepay`'s `ttmlparse-compatible` property (default on) rewrites each
+  document for `ttmlparse`.
+  It adds the PTS to `begin` and `end`, turns a `dur` into an `end`
+  and adds an XML declaration and an unprefixed root where missing, as
+  `ttmlparse` needs.

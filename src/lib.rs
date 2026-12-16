@@ -11,7 +11,9 @@
 use gst::glib;
 
 mod depay;
+mod framing;
 mod pay;
+pub mod timing;
 
 #[cfg(test)]
 mod tests;
